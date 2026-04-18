@@ -1,0 +1,124 @@
+services:
+  # ─── BASELINE STACK ────────────────────────────────────────
+  pg-baseline:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: benchmark
+      POSTGRES_USER: bench
+      POSTGRES_PASSWORD: bench
+    volumes:
+      - ./postgres/baseline/init.sql:/docker-entrypoint-initdb.d/init.sql
+    command: >
+      postgres
+        -c shared_buffers=512MB
+        -c effective_cache_size=1536MB
+        -c work_mem=16MB
+        -c maintenance_work_mem=128MB
+        -c max_connections=200
+        -c max_worker_processes=8
+        -c max_parallel_workers_per_gather=2
+        -c max_parallel_workers=4
+        -c max_wal_size=1GB
+        -c min_wal_size=256MB
+        -c checkpoint_completion_target=0.9
+        -c random_page_cost=1.1
+        -c effective_io_concurrency=200
+        -c default_statistics_target=100
+        -c log_min_duration_statement=1000
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+        reservations:
+          cpus: "1.0"
+          memory: 1G
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bench -d benchmark"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api-baseline:
+    build: ./api
+    environment:
+      PORT: "3000"
+      PG_HOST: pg-baseline
+      PG_PORT: "5432"
+      PG_DATABASE: benchmark
+      PG_USER: bench
+      PG_PASSWORD: bench
+      PG_MODE: baseline
+    ports:
+      - "3001:3000"
+    depends_on:
+      pg-baseline:
+        condition: service_healthy
+
+  # ─── MODDED STACK ──────────────────────────────────────────
+  pg-modded:
+    build: ./postgres/modded
+    environment:
+      POSTGRES_DB: benchmark
+      POSTGRES_USER: bench
+      POSTGRES_PASSWORD: bench
+    volumes:
+      - ./postgres/modded/init.sql:/docker-entrypoint-initdb.d/init.sql
+    command: >
+      postgres
+        -c shared_preload_libraries=pg_cron
+        -c cron.database_name=benchmark
+        -c shared_buffers=512MB
+        -c effective_cache_size=1536MB
+        -c work_mem=16MB
+        -c maintenance_work_mem=128MB
+        -c max_connections=200
+        -c max_worker_processes=8
+        -c max_parallel_workers_per_gather=2
+        -c max_parallel_workers=4
+        -c wal_level=logical
+        -c max_wal_size=1GB
+        -c min_wal_size=256MB
+        -c checkpoint_completion_target=0.9
+        -c random_page_cost=1.1
+        -c effective_io_concurrency=200
+        -c default_statistics_target=100
+        -c log_min_duration_statement=1000
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+        reservations:
+          cpus: "1.0"
+          memory: 1G
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bench -d benchmark"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api-modded:
+    build: ./api
+    environment:
+      PORT: "3000"
+      PG_HOST: pg-modded
+      PG_PORT: "5432"
+      PG_DATABASE: benchmark
+      PG_USER: bench
+      PG_PASSWORD: bench
+      PG_MODE: modded
+    ports:
+      - "3002:3000"
+    depends_on:
+      pg-modded:
+        condition: service_healthy
+
+  # ─── K6 LOAD TESTER ───────────────────────────────────────
+  k6:
+    image: grafana/k6:0.57.0
+    volumes:
+      - ./k6/scripts:/scripts
+      - ./results:/results
+    profiles:
+      - test
